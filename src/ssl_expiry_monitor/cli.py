@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"ssl-expiry-monitor {__version__}",
+        version=f"ssl-expiry-monitor {__version__} — powered by Abhirup Guha",
     )
     return parser
 

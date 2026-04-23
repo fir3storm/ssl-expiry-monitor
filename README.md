@@ -133,3 +133,7 @@ day is usually right), or wrap the tool with your own stateful dedup.
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
+
+---
+
+Powered by **Abhirup Guha**.
