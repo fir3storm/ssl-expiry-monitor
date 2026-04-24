@@ -185,3 +185,13 @@ def test_cli_rejects_invalid_host_port_syntax(
     captured = capsys.readouterr()
     assert exit_code == 2
     assert "host:port" in captured.err
+
+
+def test_cli_rejects_quick_mode_ports_outside_valid_range(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = cli.main(["--hosts", "example.com:70000"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "1-65535" in captured.err

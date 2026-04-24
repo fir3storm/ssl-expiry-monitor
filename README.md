@@ -126,8 +126,8 @@ day is usually right), or wrap the tool with your own stateful dedup.
 
 - Only end-entity cert `notAfter` is checked; intermediate CAs are not tracked
   separately.
-- The weak-TLS flag compares the negotiated version as a string (`TLSv1.1` <
-  `TLSv1.2`); it does not inspect cipher suite strength.
+- The weak-TLS flag is based on the negotiated protocol version only; it does
+  not inspect cipher suite strength.
 - On a handshake error, the host is reported as errored but no email is sent.
 
 ## License

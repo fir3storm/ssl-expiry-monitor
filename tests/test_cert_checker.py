@@ -93,6 +93,23 @@ def test_check_host_flags_weak_tls(monkeypatch: pytest.MonkeyPatch) -> None:
     assert info.tls_version == "TLSv1.1"
 
 
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("SSLv3", True),
+        ("TLSv1", True),
+        ("TLSv1.1", True),
+        ("TLSv1.2", False),
+        ("TLSv1.3", False),
+        ("TLSv1.10", False),
+        ("", False),
+        ("unknown", False),
+    ],
+)
+def test_is_weak_tls_uses_numeric_protocol_order(version: str, expected: bool) -> None:
+    assert cert_checker._is_weak_tls(version) is expected
+
+
 def test_check_host_uses_sni_for_wrap_socket(monkeypatch: pytest.MonkeyPatch) -> None:
     log = _wire_mocks(monkeypatch, {"notAfter": "Jun 01 12:00:00 2027 GMT"})
 

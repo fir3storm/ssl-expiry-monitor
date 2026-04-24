@@ -79,4 +79,24 @@ def _parse_not_after(peer_cert: dict[str, Any] | None) -> datetime:
 def _is_weak_tls(version: str) -> bool:
     if not version:
         return False
-    return version < _MIN_STRONG_TLS
+    if version.startswith("SSLv"):
+        return True
+
+    parsed = _parse_tls_version(version)
+    minimum = _parse_tls_version(_MIN_STRONG_TLS)
+    if parsed is None or minimum is None:
+        return False
+    return parsed < minimum
+
+
+def _parse_tls_version(version: str) -> tuple[int, int] | None:
+    if not version.startswith("TLSv"):
+        return None
+
+    parts = version.removeprefix("TLSv").split(".", maxsplit=1)
+    try:
+        major = int(parts[0])
+        minor = int(parts[1]) if len(parts) == 2 else 0
+    except ValueError:
+        return None
+    return major, minor

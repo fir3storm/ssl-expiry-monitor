@@ -124,7 +124,11 @@ def _run_quick_mode(args: argparse.Namespace) -> int:
 def _parse_host_args(values: list[str]) -> list[HostConfig] | None:
     parsed: list[HostConfig] = []
     for value in values:
-        hostname, _, port_str = value.partition(":")
+        try:
+            hostname, port_str = value.rsplit(":", maxsplit=1)
+        except ValueError:
+            print(f"error: expected host:port, got {value!r}", file=sys.stderr)
+            return None
         if not hostname or not port_str:
             print(f"error: expected host:port, got {value!r}", file=sys.stderr)
             return None
@@ -132,6 +136,9 @@ def _parse_host_args(values: list[str]) -> list[HostConfig] | None:
             port = int(port_str)
         except ValueError:
             print(f"error: port must be an integer, got {port_str!r}", file=sys.stderr)
+            return None
+        if not (1 <= port <= 65535):
+            print(f"error: port must be in range 1-65535, got {port}", file=sys.stderr)
             return None
         parsed.append(HostConfig(hostname=hostname, port=port, sni=hostname))
     return parsed

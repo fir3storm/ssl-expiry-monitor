@@ -21,6 +21,7 @@ class RunResult:
     infos: list[CertInfo] = field(default_factory=list)
     errors: list[HostError] = field(default_factory=list)
     alerts: list[Alert] = field(default_factory=list)
+    lowest_threshold: int | None = None
 
 
 def run_once(
@@ -29,14 +30,12 @@ def run_once(
     dry_run: bool = False,
     alert_threshold_override: int | None = None,
 ) -> RunResult:
-    result = RunResult()
-
     if alert_threshold_override is not None:
         thresholds = [alert_threshold_override]
     else:
         thresholds = config.general.thresholds_days
 
-    lowest_threshold = min(thresholds)
+    result = RunResult(lowest_threshold=min(thresholds))
 
     for host in config.hosts:
         try:
@@ -56,7 +55,6 @@ def run_once(
                 except AlertError as error:
                     result.errors.append(HostError(host=host, message=str(error)))
 
-    result.lowest_threshold = lowest_threshold  # type: ignore[attr-defined]
     return result
 
 

@@ -72,6 +72,7 @@ def test_run_once_collects_infos_and_triggers_alerts_for_under_threshold(
 
     assert len(result.infos) == 2
     assert len(result.alerts) == 1
+    assert result.lowest_threshold == 1
     assert result.alerts[0].info.hostname == "urgent.example.com"
     assert result.alerts[0].threshold == 7
     assert sent == [("urgent.example.com", 7)]
@@ -126,6 +127,7 @@ def test_alert_threshold_override_respected(monkeypatch: pytest.MonkeyPatch) -> 
     result = run_once(_make_config(), alert_threshold_override=60, dry_run=True)
 
     assert len(result.alerts) == 2
+    assert result.lowest_threshold == 60
 
 
 def test_overall_exit_code_matrix() -> None:
