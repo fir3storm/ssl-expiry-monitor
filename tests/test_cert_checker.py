@@ -76,6 +76,71 @@ def test_check_host_parses_not_after_and_computes_days(
     assert info.weak_tls is False
 
 
+def test_check_host_parses_certificate_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    peer_cert: dict[str, object] = {
+        "notAfter": "Dec 31 23:59:59 2026 GMT",
+        "issuer": (
+            (("countryName", "US"),),
+            (("organizationName", "Example CA"),),
+            (("commonName", "Example Root"),),
+        ),
+        "subject": (
+            (("countryName", "US"),),
+            (("organizationName", "Example Site"),),
+            (("commonName", "www.example.com"),),
+        ),
+        "serialNumber": "00A1B2C3",
+        "subjectAltName": (
+            ("DNS", "www.example.com"),
+            ("DNS", "example.com"),
+            ("IP Address", "203.0.113.10"),
+        ),
+    }
+    _wire_mocks(monkeypatch, peer_cert)
+
+    info = check_host(
+        HostConfig(hostname="www.example.com", port=443, sni="www.example.com"),
+        timeout_seconds=5,
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+    assert info.issuer == {
+        "countryName": "US",
+        "organizationName": "Example CA",
+        "commonName": "Example Root",
+    }
+    assert info.subject == {
+        "countryName": "US",
+        "organizationName": "Example Site",
+        "commonName": "www.example.com",
+    }
+    assert info.serial_number == "00A1B2C3"
+    assert info.san_dns_names == ("www.example.com", "example.com")
+    assert info.hostname_matches is True
+
+
+def test_check_host_flags_hostname_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _wire_mocks(
+        monkeypatch,
+        {
+            "notAfter": "Dec 31 23:59:59 2026 GMT",
+            "subjectAltName": (("DNS", "other.example.com"),),
+        },
+    )
+
+    info = check_host(
+        HostConfig(hostname="www.example.com", port=443, sni="www.example.com"),
+        timeout_seconds=5,
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+    assert info.hostname_matches is False
+
+
 def test_check_host_flags_weak_tls(monkeypatch: pytest.MonkeyPatch) -> None:
     _wire_mocks(
         monkeypatch,
@@ -93,6 +158,23 @@ def test_check_host_flags_weak_tls(monkeypatch: pytest.MonkeyPatch) -> None:
     assert info.tls_version == "TLSv1.1"
 
 
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("SSLv3", True),
+        ("TLSv1", True),
+        ("TLSv1.1", True),
+        ("TLSv1.2", False),
+        ("TLSv1.3", False),
+        ("TLSv1.10", False),
+        ("", False),
+        ("unknown", False),
+    ],
+)
+def test_is_weak_tls_uses_numeric_protocol_order(version: str, expected: bool) -> None:
+    assert cert_checker._is_weak_tls(version) is expected
+
+
 def test_check_host_uses_sni_for_wrap_socket(monkeypatch: pytest.MonkeyPatch) -> None:
     log = _wire_mocks(monkeypatch, {"notAfter": "Jun 01 12:00:00 2027 GMT"})
 
@@ -103,6 +185,41 @@ def test_check_host_uses_sni_for_wrap_socket(monkeypatch: pytest.MonkeyPatch) ->
     )
 
     assert any(entry == "wrap:shared.example.com" for entry in log)
+
+
+def test_check_host_disables_builtin_hostname_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contexts: list[object] = []
+
+    class FakeRawSocket:
+        def __enter__(self) -> FakeRawSocket:
+            return self
+
+        def __exit__(self, *_: object) -> bool:
+            return False
+
+    class FakeContext:
+        check_hostname = True
+
+        def wrap_socket(self, raw: object, server_hostname: str) -> object:  # noqa: ARG002
+            raise OSError("stop after context setup")
+
+    def fake_create_context() -> FakeContext:
+        context = FakeContext()
+        contexts.append(context)
+        return context
+
+    monkeypatch.setattr(cert_checker.ssl, "create_default_context", fake_create_context)
+    monkeypatch.setattr(cert_checker.socket, "create_connection", lambda *a, **k: FakeRawSocket())
+
+    with pytest.raises(CertCheckError):
+        check_host(
+            HostConfig(hostname="mismatch.example.com", port=443, sni="mismatch.example.com"),
+            timeout_seconds=5,
+        )
+
+    assert contexts[0].check_hostname is False
 
 
 def test_check_host_reports_negative_days_for_expired_cert(

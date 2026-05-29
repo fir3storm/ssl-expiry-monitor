@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 
+from ssl_expiry_monitor.cert_checker import CertInfo
 from ssl_expiry_monitor.runner import RunResult
 
 
@@ -16,12 +17,17 @@ def format_text(result: RunResult, dry_run: bool = False) -> str:
             f"{info.hostname}:{info.port}  "
             f"{info.days_to_expiry} days  "
             f"expires {info.not_after.isoformat()}  "
-            f"({info.tls_version}){suffix}"
+            f"({info.tls_version}){suffix}{_metadata_suffix(info)}"
         )
     for error in result.errors:
         lines.append(f"{error.host.hostname}:{error.host.port}  ERROR: {error.message}")
     for alert in result.alerts:
-        verb = "would send" if dry_run else "sent"
+        if dry_run:
+            verb = "would send"
+        elif alert.sent:
+            verb = "sent"
+        else:
+            verb = "failed"
         lines.append(
             f"alert {verb}: {alert.info.hostname}:{alert.info.port} "
             f"(threshold={alert.threshold} days)"
@@ -40,6 +46,11 @@ def format_json(result: RunResult, dry_run: bool = False) -> str:
                 "not_after": info.not_after.isoformat(),
                 "tls_version": info.tls_version,
                 "weak_tls": info.weak_tls,
+                "issuer": info.issuer,
+                "subject": info.subject,
+                "serial_number": info.serial_number,
+                "san_dns_names": list(info.san_dns_names),
+                "hostname_matches": info.hostname_matches,
             }
             for info in result.infos
         ],
@@ -57,9 +68,39 @@ def format_json(result: RunResult, dry_run: bool = False) -> str:
                 "port": alert.info.port,
                 "threshold_days": alert.threshold,
                 "days_to_expiry": alert.info.days_to_expiry,
-                "sent": not dry_run,
+                "sent": False if dry_run else alert.sent,
             }
             for alert in result.alerts
         ],
     }
     return json.dumps(payload, indent=2)
+
+
+def _metadata_suffix(info: CertInfo) -> str:
+    parts: list[str] = []
+    issuer_name = info.issuer.get("commonName")
+    if issuer_name:
+        parts.append(f"issuer {issuer_name}")
+
+    subject_name = info.subject.get("commonName")
+    if subject_name:
+        parts.append(f"subject {subject_name}")
+
+    if info.san_dns_names:
+        parts.append(f"SAN {','.join(info.san_dns_names)}")
+
+    if info.serial_number:
+        parts.append(f"serial {info.serial_number}")
+
+    if (
+        info.issuer
+        or info.subject
+        or info.san_dns_names
+        or info.serial_number
+        or info.hostname_matches
+    ):
+        parts.append(f"hostname match {'yes' if info.hostname_matches else 'no'}")
+
+    if not parts:
+        return ""
+    return "  " + "  ".join(parts)

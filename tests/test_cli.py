@@ -46,13 +46,32 @@ to_addrs = ["sre@example.com"]
 """.strip()
 
 
-def test_cli_requires_config_or_hosts(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        cli.main([])
+def test_cli_no_args_opens_menu(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = False
 
-    assert excinfo.value.code == 2
-    captured = capsys.readouterr()
-    assert "required" in captured.err
+    def fake_menu() -> int:
+        nonlocal called
+        called = True
+        return 0
+
+    monkeypatch.setattr(cli, "run_menu", fake_menu, raising=False)
+
+    assert cli.main([]) == 0
+    assert called is True
+
+
+def test_cli_menu_flag_opens_menu(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = False
+
+    def fake_menu() -> int:
+        nonlocal called
+        called = True
+        return 0
+
+    monkeypatch.setattr(cli, "run_menu", fake_menu, raising=False)
+
+    assert cli.main(["--menu"]) == 0
+    assert called is True
 
 
 def test_cli_reports_exit_zero_when_all_healthy(
@@ -168,6 +187,66 @@ def test_cli_json_output_is_machine_readable(
     }
 
 
+def test_cli_prometheus_output(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(VALID_CONFIG, encoding="utf-8")
+    monkeypatch.setattr(
+        runner,
+        "check_host",
+        lambda host, timeout: _info_for(host, days=200),  # noqa: ARG005
+    )
+    monkeypatch.setattr(runner, "send_alert", lambda *a, **k: None)
+
+    exit_code = cli.main(["--config", str(config_file), "--format", "prometheus"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "ssl_expiry_days" in captured.out
+    assert 'hostname="fine.example.com"' in captured.out
+
+
+def test_cli_validate_config_flag_reports_success(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(VALID_CONFIG, encoding="utf-8")
+
+    exit_code = cli.main(["--validate-config", str(config_file)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "config ok" in captured.out
+
+
+def test_cli_hosts_file_checks_listed_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    hosts_file = tmp_path / "hosts.txt"
+    hosts_file.write_text(
+        "# production endpoints\nexample.com:443\n\napi.example.com:8443\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cli,
+        "check_host",
+        lambda host, timeout: _info_for(host, days=88),  # noqa: ARG005
+    )
+
+    exit_code = cli.main(["--hosts-file", str(hosts_file)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "example.com:443" in captured.out
+    assert "api.example.com:8443" in captured.out
+
+
 def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:
         cli.main(["--version"])
@@ -185,3 +264,58 @@ def test_cli_rejects_invalid_host_port_syntax(
     captured = capsys.readouterr()
     assert exit_code == 2
     assert "host:port" in captured.err
+
+
+def test_cli_rejects_quick_mode_ports_outside_valid_range(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    exit_code = cli.main(["--hosts", "example.com:70000"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "1-65535" in captured.err
+
+
+def test_menu_quick_check_delegates_to_existing_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+    inputs = iter(["1", "example.com:443 api.example.com:8443", "6"])
+
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setattr(cli, "main", lambda argv=None: calls.append(argv or []) or 0)
+
+    assert cli.run_menu() == 0
+    assert calls == [["--hosts", "example.com:443", "api.example.com:8443"]]
+
+
+def test_menu_dry_run_config_delegates_to_existing_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    calls: list[list[str]] = []
+    config_file = tmp_path / "config.toml"
+    inputs = iter(["3", str(config_file), "6"])
+
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setattr(cli, "main", lambda argv=None: calls.append(argv or []) or 0)
+
+    assert cli.run_menu() == 0
+    assert calls == [["--config", str(config_file), "--dry-run"]]
+
+
+def test_menu_validate_config_reports_success(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(VALID_CONFIG, encoding="utf-8")
+    inputs = iter(["4", str(config_file), "6"])
+
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+
+    assert cli.run_menu() == 0
+
+    captured = capsys.readouterr()
+    assert "config ok" in captured.out

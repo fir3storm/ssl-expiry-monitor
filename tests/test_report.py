@@ -19,6 +19,11 @@ def _sample_result() -> RunResult:
         days_to_expiry=40,
         tls_version="TLSv1.3",
         weak_tls=False,
+        issuer={"commonName": "Example CA"},
+        subject={"commonName": "ok.example.com"},
+        serial_number="00A1B2",
+        san_dns_names=("ok.example.com", "www.ok.example.com"),
+        hostname_matches=True,
     )
     info_urgent = CertInfo(
         hostname="urgent.example.com",
@@ -33,7 +38,7 @@ def _sample_result() -> RunResult:
         host=HostConfig(hostname="broken.example.com", port=443, sni="broken.example.com"),
         message="connection refused",
     )
-    alert = Alert(info=info_urgent, threshold=7)
+    alert = Alert(info=info_urgent, threshold=7, sent=True)
     return RunResult(infos=[info_ok, info_urgent], errors=[error], alerts=[alert])
 
 
@@ -47,10 +52,29 @@ def test_format_text_covers_infos_errors_and_alerts() -> None:
     assert "alert sent" in text
 
 
+def test_format_text_includes_certificate_metadata() -> None:
+    text = format_text(_sample_result(), dry_run=False)
+
+    assert "issuer Example CA" in text
+    assert "subject ok.example.com" in text
+    assert "SAN ok.example.com,www.ok.example.com" in text
+    assert "hostname match yes" in text
+
+
 def test_format_text_dry_run_uses_would_send_phrase() -> None:
     text = format_text(_sample_result(), dry_run=True)
 
     assert "alert would send" in text
+    assert "alert sent" not in text
+
+
+def test_format_text_reports_failed_alert_delivery() -> None:
+    result = _sample_result()
+    result.alerts[0] = Alert(info=result.alerts[0].info, threshold=7, sent=False)
+
+    text = format_text(result, dry_run=False)
+
+    assert "alert failed" in text
     assert "alert sent" not in text
 
 
@@ -64,6 +88,14 @@ def test_format_json_is_valid_and_includes_all_sections() -> None:
     }
     assert payload["errors"][0]["hostname"] == "broken.example.com"
     assert payload["alerts"][0]["sent"] is False
+    assert payload["hosts"][0]["issuer"] == {"commonName": "Example CA"}
+    assert payload["hosts"][0]["subject"] == {"commonName": "ok.example.com"}
+    assert payload["hosts"][0]["serial_number"] == "00A1B2"
+    assert payload["hosts"][0]["san_dns_names"] == [
+        "ok.example.com",
+        "www.ok.example.com",
+    ]
+    assert payload["hosts"][0]["hostname_matches"] is True
 
 
 def test_format_json_marks_sent_true_when_not_dry_run() -> None:
@@ -71,3 +103,13 @@ def test_format_json_marks_sent_true_when_not_dry_run() -> None:
     payload = json.loads(text)
 
     assert payload["alerts"][0]["sent"] is True
+
+
+def test_format_json_marks_failed_alert_false_when_not_dry_run() -> None:
+    result = _sample_result()
+    result.alerts[0] = Alert(info=result.alerts[0].info, threshold=7, sent=False)
+
+    text = format_json(result, dry_run=False)
+    payload = json.loads(text)
+
+    assert payload["alerts"][0]["sent"] is False

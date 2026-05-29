@@ -20,6 +20,7 @@ class AlertError(Exception):
 class Alert:
     info: CertInfo
     threshold: int
+    sent: bool = False
 
 
 def build_message(alert: Alert, smtp_cfg: SmtpConfig) -> EmailMessage:

@@ -16,6 +16,10 @@ class ConfigError(Exception):
 class GeneralConfig:
     thresholds_days: list[int]
     timeout_seconds: int
+    retry_attempts: int = 1
+    retry_delay_seconds: float = 0.0
+    concurrent_checks: int = 1
+    state_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -37,10 +41,17 @@ class SmtpConfig:
 
 
 @dataclass(frozen=True)
+class WebhookConfig:
+    url_env: str
+    timeout_seconds: int = 10
+
+
+@dataclass(frozen=True)
 class Config:
     general: GeneralConfig
     hosts: list[HostConfig]
-    smtp: SmtpConfig
+    smtp: SmtpConfig | None
+    webhook: WebhookConfig | None = None
 
 
 def load_config(path: Path | str) -> Config:
@@ -54,10 +65,16 @@ def load_config(path: Path | str) -> Config:
     general = _parse_general(raw.get("general", {}))
     hosts = _parse_hosts(raw.get("hosts", []))
     smtp = _parse_smtp(raw.get("smtp"))
-    return Config(general=general, hosts=hosts, smtp=smtp)
+    webhook = _parse_webhook(raw.get("webhook"))
+    if smtp is None and webhook is None:
+        raise ConfigError("[smtp] section is required unless [webhook] is configured")
+    return Config(general=general, hosts=hosts, smtp=smtp, webhook=webhook)
 
 
-def _parse_general(raw: dict[str, object]) -> GeneralConfig:
+def _parse_general(raw: object) -> GeneralConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[general] must be a TOML table")
+
     thresholds = raw.get("thresholds_days", [30, 14, 7, 1])
     if not isinstance(thresholds, list) or not thresholds:
         raise ConfigError("thresholds_days must be a non-empty list of positive integers")
@@ -68,9 +85,29 @@ def _parse_general(raw: dict[str, object]) -> GeneralConfig:
     if not isinstance(timeout_raw, int) or timeout_raw <= 0:
         raise ConfigError("timeout_seconds must be a positive integer")
 
+    retry_attempts = raw.get("retry_attempts", 1)
+    if not isinstance(retry_attempts, int) or retry_attempts <= 0:
+        raise ConfigError("retry_attempts must be a positive integer")
+
+    retry_delay = raw.get("retry_delay_seconds", 0.0)
+    if not isinstance(retry_delay, int | float) or retry_delay < 0:
+        raise ConfigError("retry_delay_seconds must be a non-negative number")
+
+    concurrent_checks = raw.get("concurrent_checks", 1)
+    if not isinstance(concurrent_checks, int) or concurrent_checks <= 0:
+        raise ConfigError("concurrent_checks must be a positive integer")
+
+    state_file = raw.get("state_file")
+    if state_file is not None and (not isinstance(state_file, str) or not state_file):
+        raise ConfigError("state_file must be a non-empty string")
+
     return GeneralConfig(
         thresholds_days=sorted(list(thresholds), reverse=True),
         timeout_seconds=timeout_raw,
+        retry_attempts=retry_attempts,
+        retry_delay_seconds=float(retry_delay),
+        concurrent_checks=concurrent_checks,
+        state_file=state_file,
     )
 
 
@@ -95,9 +132,9 @@ def _parse_hosts(raw: object) -> list[HostConfig]:
     return hosts
 
 
-def _parse_smtp(raw: object) -> SmtpConfig:
+def _parse_smtp(raw: object) -> SmtpConfig | None:
     if raw is None:
-        raise ConfigError("[smtp] section is required")
+        return None
     if not isinstance(raw, dict):
         raise ConfigError("[smtp] must be a TOML table")
 
@@ -129,3 +166,20 @@ def _parse_smtp(raw: object) -> SmtpConfig:
         from_addr=str(raw["from_addr"]),
         to_addrs=list(to_addrs),
     )
+
+
+def _parse_webhook(raw: object) -> WebhookConfig | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ConfigError("[webhook] must be a TOML table")
+
+    url_env = raw.get("url_env")
+    if not isinstance(url_env, str) or not url_env:
+        raise ConfigError("[webhook].url_env must be a non-empty string")
+
+    timeout = raw.get("timeout_seconds", 10)
+    if not isinstance(timeout, int) or timeout <= 0:
+        raise ConfigError("[webhook].timeout_seconds must be a positive integer")
+
+    return WebhookConfig(url_env=url_env, timeout_seconds=timeout)
